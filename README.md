@@ -1,51 +1,41 @@
-# Codex Dream Skin 扩展
+# Codex 自动思考档
 
-给 Windows 版 Codex 换壁纸、调透明度、切社区主题。可在聊天侧栏或本机浏览器操作。
+让 Windows 版 Codex 在同一轮任务中按工具结果调整思考强度。模型保持不变，你手动选择的档位是下限。
 
-## 原生 Codex 模式
+例如，你选了 `low`，Codex 运行 `npm test` 失败，自动升到 `high`。只跑一次 `git diff --check` 仍会保持高档。等原目录的测试重跑通过，其他失败项也都解决后，才回到 `low`。
 
-新版面板的实时换肤需要原生窗口和后台监视器。支持托盘唤回、登录自启、重复窗口处理和多屏缩放。原生入口使用官方默认后端，自动思考档仅适用于下方独立的 OpenAI 启动器。
+[切档规则](source/local-install/openai-effort.mjs) · [单元测试](source/local-install/tests/openai-effort.test.mjs) · [右侧换肤面板与实拍](source/dreamskin-panel/) · [上游换肤提案 #507](https://github.com/Fei-Away/Codex-Dream-Skin/issues/507)
 
-1. 将仓库的 `source` 放在产品目录下，确认有 `Data/engine/scripts/common-windows.ps1`、`Data/engine/scripts/injector.mjs` 和 `Dependencies/Node/node.exe`。原生监视器使用产品目录下的 Data。仅安装面板不能代替引擎。
-2. 保存正在编辑的内容，关闭现有 Codex 窗口。监视器会关闭重复的商店窗口，必要时用独立配置重启。它在本机使用调试端口 9336，请勿转发此端口。
-3. 在产品目录运行以下命令。先预览，再按需启用。启用会注册登录和定期重启任务 `CodexDreamSkinNativeWatcher`。启动 Codex 后按下方说明打开面板。
+## 在 Windows 上启用
 
-~~~powershell
-./source/local-install/Set-NativeWatcherAutostart.ps1 -Mode Enable -Plan
-./source/local-install/Set-NativeWatcherAutostart.ps1 -Mode Enable
-# 取消自启并停止监视器时使用
-# ./source/local-install/Set-NativeWatcherAutostart.ps1 -Mode Disable
-~~~
+**使用独立 OpenAI 启动器。** 原生 Codex 入口默认不启用自动切档。当前启动器仍依赖 [Dream Skin Windows 引擎](https://github.com/Fei-Away/Codex-Dream-Skin/blob/main/docs/install-windows.md)，无需单独安装换肤面板或启用原生监视器。
 
-[引擎补丁](source/engine.patch) 包含社区主题应用修复和侧栏悬停预览调整，基于开发版本 f8f68d8。仅供维护者在兼容引擎源码根目录用 `git apply --check <补丁路径>` 检查，通过后再用 `git apply <补丁路径>` 并重新部署引擎。遇到冲突请保留现有引擎。
-
-## 组件
-
-| 组件 | 源码 | 用途 |
-| --- | --- | --- |
-| Codex OpenAI | [桌面启动和自动思考档](source/local-install/README.md#codex-openai) | 以官方 Codex 账号启动并应用主题 |
-| Codex Magpie | [备用桌面和本地目录](source/local-install/README.md#codex-magpie) | 通过单独的本机 Magpie 配置启动备用桌面 |
-| Dream Skin 网页面板 | [面板源码](source/dreamskin-panel/) | 在 Codex 聊天侧栏或本机浏览器切换主题、背景和透明度 |
-
-## 网页面板
-
-本机面板窄栏实拍，聊天侧栏与浏览器共用同一套界面。
-
-![Dream Skin 已保存主题与透明度设置](source/dreamskin-panel/panel.jpg)
-
-1. 先按 [Dream Skin Windows 安装说明](https://github.com/Fei-Away/Codex-Dream-Skin/blob/main/docs/install-windows.md)安装兼容的引擎。将 DREAMSKIN_PRODUCT_ROOT 设为你的产品目录。目录下默认用 Data/engine/scripts。已有独立状态目录时，再设 DREAMSKIN_STATE_ROOT。
-2. 安装 Node.js 24。在仓库根目录添加本地插件市场，然后安装换肤面板。
-3. 打开 Codex 聊天右侧标签页，选择 Dream Skin 换肤。
+1. 准备官方 Codex 桌面端、兼容引擎、Node.js 24 和系统 .NET Framework C# 编译器。
+2. 在仓库根目录打开 PowerShell，将示例路径换成引擎所在的产品目录。先预览安装计划。
 
 ~~~powershell
 $env:DREAMSKIN_PRODUCT_ROOT = 'C:\Tools\CodexDreamSkin'
-codex plugin marketplace add .
-codex plugin add dreamskin-panel@dreamskin-panel-local
+./source/local-install/Install-DesktopComponents.ps1 -Mode OpenAI -Plan
 ~~~
 
-也可以从仓库根目录运行 node ./source/dreamskin-panel/panel-server.mjs，在浏览器打开 [本机面板](http://127.0.0.1:9339/)。关闭终端即可停止面板。进程可用 DREAMSKIN_PANEL_PORT 改用另一个回环端口。
+3. 确认路径后，保存工作并退出已有的 Codex 窗口。已有原版窗口时，启动器可能只将它切到前台。在同一 PowerShell 窗口运行以下命令安装并启动。
 
-## 自动思考档与致谢
+~~~powershell
+./source/local-install/Install-DesktopComponents.ps1 -Mode OpenAI
+./source/local-install/Start-ParallelDesktop.ps1 -Mode OpenAI
+~~~
+
+启动器使用本机回环端口 9337。可在产品目录的 `work/parallel-desktops/OpenAI/` 查看本次启动的 `effort-*.jsonl` 切档记录。遇到不兼容的后端时保留原档。详见[桌面组件说明](source/local-install/README.md#codex-openai)。
+
+## 只测试切档规则
+
+在仓库根目录运行以下命令，不会启动 Codex。它验证规则逻辑，无法确认当前窗口是否已加载自动切档后端。
+
+~~~powershell
+node --test ./source/local-install/tests/openai-effort.test.mjs
+~~~
+
+## 实测与致谢
 
 感谢 [miuuyy 的 Astra-Ares](https://github.com/miuuyy/Astra-Ares) 公开自适应推理强度的实验实现。本项目参考了它在任务中调整推理强度的思路，在 Windows 端使用本地规则判档。
 
@@ -55,14 +45,10 @@ codex plugin add dreamskin-panel@dreamskin-panel-local
 
 Windows 测试使用两个固定的只读工具，在同一 turnId 下观察到两次配置更新。该结果仅验证切档链路，未测量日常使用的节省比例。原生 Codex 入口默认不启用此功能，换肤面板也不依赖它。
 
-## 验证
+## 其他组件
 
-~~~powershell
-node ./source/dreamskin-panel/verify.mjs
-node --test ./source/local-install/tests/openai-effort.test.mjs
-py -3 -B ./source/local-install/tests/test-sidebar-project-sync.py
-~~~
+- [Dream Skin 右侧换肤面板](source/dreamskin-panel/)提供安装、截图和可选监视器说明。监视器可能关闭并重启窗口，启用前请保存工作。
+- [Magpie 备用桌面](source/local-install/README.md#codex-magpie)沿用原有入口，需单独配置。
+- 可用 `node ./source/dreamskin-panel/verify.mjs` 和 `py -3 -B ./source/local-install/tests/test-sidebar-project-sync.py` 检查面板及侧栏同步逻辑。
 
-这些检查覆盖面板入口、进程配置和侧栏同步逻辑。实际换肤和双桌面显示需要在装有 Codex 与 Dream Skin 的 Windows 会话里另行验证。
-
-项目基于 [Codex Dream Skin](https://github.com/Fei-Away/Codex-Dream-Skin)，保留上游 MIT 许可。源代码之外的主题、凭据、会话、构建文件和机器专用配置由本地安装维护。
+项目基于 [Codex Dream Skin](https://github.com/Fei-Away/Codex-Dream-Skin)，保留[上游 MIT 许可](LICENSE)。
