@@ -29,7 +29,7 @@ internal static class OpenAIEffortBackend
     private static string FindRunningOfficialCli()
     {
         // Computer Use starts the CLI in a restricted child environment. The
-        // Dream Skin launcher's environment variable is not forwarded there.
+        // Auto Effort launcher's environment variable is not forwarded there.
         var windowsApps = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WindowsApps");
         var pattern = new Regex("^" + Regex.Escape(windowsApps) +
@@ -56,19 +56,19 @@ internal static class OpenAIEffortBackend
     private static int Main(string[] args)
     {
         var root = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ".."));
-        var native = Environment.GetEnvironmentVariable("DREAMSKIN_OFFICIAL_CLI");
+        var native = Environment.GetEnvironmentVariable("CODEX_AUTO_OFFICIAL_CLI");
         if (String.IsNullOrEmpty(native)) native = FindRunningOfficialCli();
         if (String.IsNullOrEmpty(native) || !Path.IsPathRooted(native) || !File.Exists(native))
         {
-            Console.Error.WriteLine("Dream Skin could not locate the official Codex CLI.");
+            Console.Error.WriteLine("Auto Effort could not locate the official Codex CLI.");
             return 2;
         }
-        var node = Environment.GetEnvironmentVariable("DREAMSKIN_NODE_EXE");
+        var node = Environment.GetEnvironmentVariable("CODEX_AUTO_NODE_EXE");
         if (String.IsNullOrWhiteSpace(node)) node = Path.Combine(root, "Dependencies", "Node", "node.exe");
-        var source = Environment.GetEnvironmentVariable("DREAMSKIN_DESKTOP_SOURCE");
+        var source = Environment.GetEnvironmentVariable("CODEX_AUTO_DESKTOP_SOURCE");
         if (String.IsNullOrWhiteSpace(source)) source = Path.Combine(root, "source", "local-install");
         var bridge = Path.Combine(source, "openai-effort.mjs");
-        var manifest = Path.Combine(root, "App", "DreamSkin.OpenAIEffort.json");
+        var manifest = Path.Combine(root, "App", "OpenAIEffort.json");
         var server = args.Contains("app-server") &&
             !args.Any(arg => arg == "--print-startup-config" || arg == "--help" || arg == "proxy" || arg == "daemon");
         var adaptive = server && File.Exists(node) && File.Exists(bridge) && File.Exists(manifest);

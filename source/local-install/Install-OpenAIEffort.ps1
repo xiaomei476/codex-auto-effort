@@ -1,26 +1,21 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param([switch]$Plan, [switch]$PrepareOnly)
 
 $ErrorActionPreference = 'Stop'
 $source = Split-Path -Parent $PSScriptRoot
-. (Join-Path $PSScriptRoot 'DesktopPaths.ps1')
-$product = Get-DesktopProductRoot
+. (Join-Path $PSScriptRoot 'EffortPaths.ps1')
+$product = Split-Path -Parent $source
 $app = Join-Path $product 'App'
 $work = Join-Path $product 'work\adaptive-effort'
 $run = Join-Path $work ([DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffZ'))
-$node = Get-DesktopNode -ProductRoot $product
+$node = (Get-Command node.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$engineScripts = Get-DesktopEngineScripts -ProductRoot $product
-. (Join-Path $engineScripts 'common-windows.ps1')
-. (Join-Path $engineScripts 'theme-windows.ps1')
-$codex = Get-DreamSkinCodexInstall
-$native = Join-Path (Split-Path $codex.Executable) 'resources\codex.exe'
-$files = @('DreamSkin.OpenAIEffort.Backend.exe','DreamSkin.OpenAIEffort.json')
+$native = (Get-EffortPaths).Cli
+$files = @('OpenAIEffort.Backend.exe','OpenAIEffort.json')
 [pscustomobject]@{ Source=$source; Build=$run; NativeBackend=$native; Deploy=$app; Files=$files; PrepareOnly=[bool]$PrepareOnly }
 if ($Plan) { return }
 
-Ensure-DreamSkinManagedDirectory -Path $run -Root (Join-Path $product 'work')
-Ensure-DreamSkinManagedDirectory -Path $app -Root $product
+[void][IO.Directory]::CreateDirectory($run)
 $tmp = Join-Path $run 'tmp'
 [void][IO.Directory]::CreateDirectory($tmp)
 $env:TEMP = $env:TMP = $tmp
@@ -39,6 +34,7 @@ Invoke-CheckedBuild $compiler @('/nologo','/target:winexe',('/out:' + (Join-Path
 Invoke-CheckedBuild $node @((Join-Path $PSScriptRoot 'openai-effort.mjs'),'--prepare',$native,$run,(Join-Path $run $files[1]))
 if ($PrepareOnly) { return }
 
+[void][IO.Directory]::CreateDirectory($app)
 foreach ($file in $files) {
     $artifact = Join-Path $run $file
     $destination = Join-Path $app $file

@@ -7,7 +7,7 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
 const source = fileURLToPath(import.meta.url);
-const pipeEnv = 'DREAMSKIN_OPENAI_EFFORT_PIPE';
+const pipeEnv = 'CODEX_AUTO_OPENAI_EFFORT_PIPE';
 const matcher = '.*';
 const hookTimeout = 3;
 const routeTimeout = 900;
@@ -60,7 +60,7 @@ function listOwnHook(native, cwd, env, definition, approval) {
       else resolve(matches[0]);
     });
     writeLine(child.stdin, { id: 1, method: 'initialize', params: {
-      clientInfo: { name: 'dreamskin-openai-effort-setup', version: '1.0' }, capabilities: { experimentalApi: true },
+      clientInfo: { name: 'codex-auto-openai-effort-setup', version: '1.0' }, capabilities: { experimentalApi: true },
     } });
   });
 }
@@ -126,7 +126,7 @@ export function nextEffort(state, { signal, key, passed }) {
 
 async function runHook() {
   const name = process.env[pipeEnv];
-  if (!name || !/^\\\\\.\\pipe\\dreamskin-effort-[\w-]+$/.test(name)) return;
+  if (!name || !/^\\\\\.\\pipe\\codex-auto-effort-[\w-]+$/.test(name)) return;
   let raw = '';
   for await (const chunk of process.stdin) {
     raw += chunk;
@@ -168,8 +168,8 @@ async function serve(manifestPath, native, args) {
       approval = candidate;
     }
   } catch { /* Run the stock backend if the scoped installation does not verify. */ }
-  const name = '\\\\.\\pipe\\dreamskin-effort-' + randomUUID();
-  let diagnosticPath = process.env.DREAMSKIN_OPENAI_EFFORT_LOG;
+  const name = '\\\\.\\pipe\\codex-auto-effort-' + randomUUID();
+  let diagnosticPath = process.env.CODEX_AUTO_OPENAI_EFFORT_LOG;
   let linesLogged = 0;
   function diagnostic(event, data = {}) {
     if (!diagnosticPath || linesLogged++ >= 400) return;
@@ -182,7 +182,7 @@ async function serve(manifestPath, native, args) {
   const starts = new Map();
   const threads = new Map();
   const pending = new Map();
-  const internal = 'dreamskin-effort-' + randomUUID() + '-';
+  const internal = 'codex-auto-effort-' + randomUUID() + '-';
   let counter = 0;
   let child;
   const pipe = net.createServer(socket => {

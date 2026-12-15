@@ -7,7 +7,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
-const [mode, native, manifest, work, sourcePath, installedBackend, initial = process.env.DREAMSKIN_TEST_INITIAL_EFFORT ?? 'low'] = process.argv.slice(2);
+const [mode, native, manifest, work, sourcePath, installedBackend, initial = process.env.CODEX_AUTO_TEST_INITIAL_EFFORT ?? 'low'] = process.argv.slice(2);
 assert(['fixture', 'openai'].includes(mode));
 assert(path.isAbsolute(native) && path.isAbsolute(manifest) && path.isAbsolute(work));
 const bridge = fileURLToPath(new URL('../openai-effort.mjs', import.meta.url));
@@ -106,12 +106,12 @@ if (mode === 'fixture') {
 fs.writeFileSync(path.join(home, 'config.toml'), 'model = "' + model + '"\n' +
   'approval_policy = "never"\nsandbox_mode = "read-only"\ncli_auth_credentials_store = "file"\n' + override +
   '[mcp_servers.effort_test]\nurl = "http://127.0.0.1:' + fixture.address().port + '/mcp"\nstartup_timeout_sec = 5\n');
-const env = { ...process.env, CODEX_HOME: home, TEMP: tmp, TMP: tmp, RUST_LOG: 'off', DREAMSKIN_OPENAI_EFFORT_LOG: log };
+const env = { ...process.env, CODEX_HOME: home, TEMP: tmp, TMP: tmp, RUST_LOG: 'off', CODEX_AUTO_OPENAI_EFFORT_LOG: log };
 for (const name of ['OPENAI_API_KEY', 'CODEX_API_KEY', 'OPENAI_BASE_URL', 'CODEX_CLI_PATH']) delete env[name];
 if (mode === 'fixture') env.OPENAI_API_KEY = 'only-for-the-local-fixture';
 
 const serverArgs = ['app-server', '--listen', 'stdio://'];
-if (installedBackend) env.DREAMSKIN_OFFICIAL_CLI = native;
+if (installedBackend) env.CODEX_AUTO_OFFICIAL_CLI = native;
 const child = spawn(installedBackend ?? process.execPath, installedBackend ? serverArgs : [bridge, '--server', manifest, native, ...serverArgs],
   { cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
 const lines = readline.createInterface({ input: child.stdout });
@@ -162,7 +162,7 @@ stopped.then(() => fail(new Error('Test backend exited prematurely')), fail);
 const result = { mode, model, run };
 console.log('Plan: native app-server through the production adaptive bridge, three local MCP tool calls.');
 try {
-  await rpc('initialize', { clientInfo: { name: 'dreamskin-adaptive-test', version: '1' }, capabilities: { experimentalApi: true } });
+  await rpc('initialize', { clientInfo: { name: 'codex-auto-adaptive-test', version: '1' }, capabilities: { experimentalApi: true } });
   send({ method: 'initialized' });
   if (mode === 'openai') {
     const { auth_mode, tokens } = JSON.parse(fs.readFileSync(sourcePath, 'utf8'));
