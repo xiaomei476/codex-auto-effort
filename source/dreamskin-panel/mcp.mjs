@@ -2,7 +2,7 @@ import { createInterface } from 'node:readline'
 import { readFile } from 'node:fs/promises'
 import { resolve, join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { readStatus, panelHtml, runAction } from './panel-core.mjs'
+import { readStatus, panelHtml, runAction, actions } from './panel-core.mjs'
 
 // The plugin lives in <product>/App/<plugin>/. The state root follows the
 // product layout and can be overridden for tests.
@@ -37,27 +37,6 @@ const tools = [
 
 // One tool per panel action. The in-chat panel calls dreamskin_<action>, the
 // web panel posts to /api/<action>; both reach the same bridge script.
-const actions = [
-  ['apply', '应用主题', '把已保存主题设为当前主题并让两端切换。', { themeDirectory: { type: 'string' } }, ['themeDirectory'], true],
-  ['import', '导入主题 ZIP', '用引擎的严格导入器把 ZIP 收进主题库，不自动应用。', { archivePath: { type: 'string' } }, ['archivePath'], true],
-  ['image', '更换壁纸', '替换当前主题的壁纸。', { imagePath: { type: 'string' } }, ['imagePath'], true],
-  ['community', '应用社区主题', '按 ver_ 版本号拉取并应用社区主题。', { version: { type: 'string' } }, ['version'], true],
-  ['pause', '暂停皮肤', '暂停两个桌面的皮肤显示。', {}, [], true],
-  ['resume', '继续显示', '恢复两个桌面的皮肤显示。', {}, [], true],
-  ['transparency', '调节透明度', '按主题写入透明度 0-100，注入器约一秒内刷新。',
-    { themeId: { type: 'string' }, value: { type: 'integer', minimum: 0, maximum: 100 } }, ['themeId', 'value'], true],
-  ['delete', '删除主题', '从主题库删除一个未在使用的主题。', { themeDirectory: { type: 'string' } }, ['themeDirectory'], true],
-  ['save', '保存当前主题', '把当前外观保存成主题库里的新主题。', { name: { type: 'string' } }, ['name'], true],
-  ['openThemes', '打开主题文件夹', '在资源管理器里打开主题库目录。', {}, [], false],
-  ['openImages', '打开图片文件夹', '在资源管理器里打开图片目录。', {}, [], false],
-  ['checkUpdate', '检查更新', '检查引擎是否有新版本。', {}, [], false],
-  ['autostart', '登录时启动', '开启或关闭登录时启动皮肤托盘。', { enabled: { type: 'string', enum: ['true', 'false'] } }, ['enabled'], true],
-  ['language', '界面语言', '切换托盘与面板的界面语言。',
-    { language: { type: 'string', enum: ['system', 'zh-CN', 'en-US'] } }, ['language'], true],
-  ['links', '社区入口', '返回主题库、Studio 与官网地址。', {}, [], false],
-  ['close', '关闭桌面', '关闭该端口上的桌面窗口与后台进程，释放调试端口。',
-    { port: { type: 'integer' } }, ['port'], true],
-]
 for (const [name, title, description, properties, required, write] of actions) {
   tools.push({
     name: 'dreamskin_' + name,

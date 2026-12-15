@@ -10,22 +10,61 @@ export const panelDirectory = join(here, 'ui')
 const actionsScript = join(here, 'DreamSkinActions.ps1')
 
 export async function readJson(file) {
-  try { return JSON.parse(await readFile(file, 'utf8')) } catch { return null }
+  try { return JSON.parse((await readFile(file, 'utf8')).replace(/^\uFEFF/, '')) } catch { return null }
 }
 
 async function fileExists(file) {
   try { await access(file); return true } catch { return false }
 }
 
+// The native watcher is hosted by a scheduled task (so no CLI/terminal can reap it).
+// The legacy Startup shortcut only counts as leftover state to be cleaned up.
+export const watcherTaskName = 'CodexDreamSkinNativeWatcher'
+
+function scheduledTaskExists() {
+  return new Promise((resolve) => {
+    execFile('schtasks.exe', ['/Query', '/TN', watcherTaskName], { windowsHide: true }, (error) => resolve(!error))
+  })
+}
+
+export const actions = [
+  ['apply', '应用主题', '把已保存主题设为当前主题并验证原生 Codex 显示。', { themeDirectory: { type: 'string' } }, ['themeDirectory'], true],
+  ['import', '导入主题 ZIP', '用引擎的严格导入器把 ZIP 收进主题库，不自动应用。', { archivePath: { type: 'string' } }, ['archivePath'], true],
+  ['image', '更换壁纸', '替换当前主题的壁纸。', { imagePath: { type: 'string' } }, ['imagePath'], true],
+  ['community', '应用社区主题', '按 ver_ 版本号拉取并应用社区主题。', { version: { type: 'string' } }, ['version'], true],
+  ['pause', '暂停皮肤', '暂停两个桌面的皮肤显示。', {}, [], true],
+  ['resume', '继续显示', '恢复两个桌面的皮肤显示。', {}, [], true],
+  ['transparency', '调节透明度', '按主题写入透明度 0-100，注入器约一秒内刷新。',
+    { themeId: { type: 'string' }, value: { type: 'integer', minimum: 0, maximum: 100 } }, ['themeId', 'value'], true],
+  ['delete', '删除主题', '从主题库删除一个未在使用的主题。', { themeDirectory: { type: 'string' } }, ['themeDirectory'], true],
+  ['save', '保存当前主题', '把当前外观保存成主题库里的新主题。', { name: { type: 'string' } }, ['name'], true],
+  ['openThemes', '打开主题文件夹', '在资源管理器里打开主题库目录。', {}, [], false],
+  ['openImages', '打开图片文件夹', '在资源管理器里打开图片目录。', {}, [], false],
+  ['checkUpdate', '检查更新', '检查引擎是否有新版本。', {}, [], false],
+  ['autostart', '登录时启动', '开启或关闭登录时启动后台监视器。', { enabled: { type: 'string', enum: ['true', 'false'] } }, ['enabled'], true],
+  ['language', '界面语言', '切换托盘与面板的界面语言。',
+    { language: { type: 'string', enum: ['system', 'zh-CN', 'en-US'] } }, ['language'], true],
+  ['links', '社区入口', '返回主题库、Studio 与官网地址。', {}, [], false],
+  ['close', '关闭桌面', '关闭该端口上的桌面窗口与后台进程，释放调试端口。',
+    { port: { type: 'integer' } }, ['port'], true],
+]
+
 // Every write goes through the engine's own validated entry points. The panel
 // never edits theme files or the active directory by itself.
 export function runAction(action, args = {}, productRoot) {
-  const accepted = new Set(['ThemeDirectory', 'ArchivePath', 'ImagePath', 'Version', 'ThemeId', 'Value', 'Name', 'Enabled', 'Language', 'Port'])
+  const entry = actions.find(item => item[0].toLowerCase() === action.toLowerCase())
+  if (!entry) return Promise.resolve({ ok: false, message: 'Unknown action.' })
+  const allowed = Object.keys(entry[3])
+
   return new Promise((resolvePromise) => {
     const parameters = ['-NoProfile', '-STA', '-ExecutionPolicy', 'RemoteSigned', '-File', actionsScript, '-Action', action]
     for (const [key, value] of Object.entries(args)) {
-      if (!accepted.has(key) || !['string', 'number', 'boolean'].includes(typeof value) || value === '') continue
-      parameters.push('-' + key, String(value))
+      const name = allowed.find(candidate => candidate.toLowerCase() === key.toLowerCase())
+      if (!name || !['string', 'number', 'boolean'].includes(typeof value)) {
+        resolvePromise({ ok: false, action, message: 'Invalid action parameter.' })
+        return
+      }
+      parameters.push('-' + name, String(value))
     }
     execFile('powershell.exe', parameters, { windowsHide: true, timeout: 180000, env: { ...process.env, DREAMSKIN_PRODUCT_ROOT: productRoot } }, (error, stdout, stderr) => {
       const text = String(stdout || '').trim().split('\n').filter(Boolean).pop() || ''
@@ -81,29 +120,24 @@ function processAlive(pid) {
   try { process.kill(pid, 0); return true } catch (error) { return error.code === 'EPERM' }
 }
 
-// The two managed desktops. Their live identity is the recorded process id plus
-// the profile it was launched with; nothing here starts or stops anything.
+// The native supervisor publishes its last verified session. Both the window
+// and its watcher must still exist. Mutating actions revalidate the endpoint.
 export async function readDesktops(workRoot) {
-  const desktops = []
-  for (const mode of ['OpenAI', 'Magpie']) {
-    const runRoot = join(workRoot, 'parallel-desktops', mode)
-    const launch = await readJson(join(runRoot, 'launch.json'))
-    let lastError = null
-    try { lastError = (await readFile(join(runRoot, 'launch-error.log'), 'utf8')).trim() || null } catch { }
-    const running = launch ? processAlive(Number(launch.processId)) : false
-    desktops.push({
-      mode,
-      label: mode === 'OpenAI' ? 'OpenAI 官方桌面' : 'Magpie 备用桌面',
-      port: launch ? Number(launch.port) : null,
-      processId: launch ? Number(launch.processId) : null,
-      profile: launch ? String(launch.profile) : null,
-      taskbarId: launch ? String(launch.taskbarId) : null,
-      running,
-      // A leftover error file only matters while the desktop is not running.
-      lastError: running ? null : lastError,
-    })
+  const native = await readJson(join(workRoot, 'native-codex', 'session.json'))
+  const running = Boolean(native && processAlive(native.OwnerPid) && processAlive(native.WatcherPid))
+  const magpieRoot = join(workRoot, 'parallel-desktops', 'Magpie')
+  const magpie = await readJson(join(magpieRoot, 'launch.json'))
+  const magpieRunning = Boolean(magpie && processAlive(Number(magpie.processId)))
+  let lastError = null
+  if (!magpieRunning) {
+    try { lastError = (await readFile(join(magpieRoot, 'launch-error.log'), 'utf8')).trim() || null } catch { }
   }
-  return desktops
+  return [
+    { mode: 'Native', label: '原生 Codex', port: running ? native.Port : null, running },
+    { mode: 'Magpie', label: 'Magpie 备用桌面', port: magpie ? Number(magpie.port) : null,
+      processId: magpie?.processId ?? null, profile: magpie?.profile ?? null,
+      taskbarId: magpie?.taskbarId ?? null, running: magpieRunning, lastError },
+  ]
 }
 
 export async function readStatus({ stateRoot, workRoot }) {
@@ -130,7 +164,7 @@ export async function readStatus({ stateRoot, workRoot }) {
     engineVersion,
     paused,
     language,
-    autostart: startupShortcut ? await fileExists(startupShortcut) : false,
+    autostart: (startupShortcut ? await fileExists(startupShortcut) : false) || await scheduledTaskExists(),
     activeTheme: active ? {
       id: activeId,
       name: String(active.name || active.id || ''),

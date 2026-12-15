@@ -38,6 +38,7 @@ $magpieIcon = Join-Path $assetRoot 'codex-dreamskin-magpie.ico'
 $utf8 = New-Object Text.UTF8Encoding($false)
 
 function Start-DesktopTray {
+    if ($Mode -eq 'OpenAI') { return }
     $hostPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $scriptPath = Join-Path $PSScriptRoot 'Manage-DesktopWindows.ps1'
     $arguments = '-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "' +

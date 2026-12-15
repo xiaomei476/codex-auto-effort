@@ -35,6 +35,29 @@ for ($index = 0; -not $productRoot -and $index -lt 4; $index++) {
         break
     }
 }
+if (-not $productRoot) {
+    # The plugin cache copy lives under %USERPROFILE%\.codex\plugins\cache, too deep to
+    # reach the product folder by walking up, so honour an explicit root first and then
+    # read the install path the plugin manifest already records next to this script.
+    $declared = $env:DREAMSKIN_PRODUCT_ROOT
+    if ($declared -and (Test-Path -LiteralPath (Join-Path $declared 'Data\engine\scripts\theme-windows.ps1') -PathType Leaf)) {
+        $productRoot = [IO.Path]::GetFullPath($declared)
+    }
+}
+if (-not $productRoot) {
+    $manifest = Join-Path $PSScriptRoot 'mcp.json'
+    if (Test-Path -LiteralPath $manifest -PathType Leaf) {
+        try {
+            $entry = (Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json).mcpServers.'dreamskin-panel'
+            if ($entry -and $entry.args -and $entry.args.Count -ge 2) {
+                $candidate = [string]$entry.args[$entry.args.Count - 1]
+                if (Test-Path -LiteralPath (Join-Path $candidate 'Data\engine\scripts\theme-windows.ps1') -PathType Leaf) {
+                    $productRoot = [IO.Path]::GetFullPath($candidate)
+                }
+            }
+        } catch { }
+    }
+}
 if (-not $productRoot) { throw 'The Dream Skin product root was not found.' }
 $sourceRoot = Join-Path $productRoot 'source'
 $stateRoot = if ($env:DREAMSKIN_STATE_ROOT) { $env:DREAMSKIN_STATE_ROOT } else { Join-Path $productRoot 'Data' }
@@ -64,96 +87,16 @@ try {
     $paths = Get-DreamSkinThemePaths -StateRoot $stateRoot
     $preferencesPath = Join-Path $stateRoot 'theme-preferences.json'
 
-    # A watcher exits when its renderer reloads ("original CDP browser identity
-    # closed"), and nothing used to bring it back, so the window silently lost
-    # its skin and every visible verification afterwards failed. Make sure the
-    # live window has a watcher before any action that expects a skinned window.
-    function Ensure-DreamSkinWatcher {
-        $statePath = Join-Path $stateRoot 'state.json'
-        if (-not (Test-Path -LiteralPath $statePath -PathType Leaf)) { return }
-        Sync-DreamSkinLiveState -StatePath $statePath
-        $state = $null
-        try { $state = Get-Content -LiteralPath $statePath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { return }
-        $port = 0
-        if ($state.PSObject.Properties['port']) { [void][int]::TryParse("$($state.port)", [ref]$port) }
-        $browserId = if ($state.PSObject.Properties['browserId']) { "$($state.browserId)" } else { '' }
-        if ($port -le 0 -or $browserId -notmatch '^[0-9a-fA-F-]{36}$') { return }
-        $injector = Join-Path $engineScripts 'injector.mjs'
-        $nodeExecutable = Join-Path $productRoot 'Dependencies\Node\node.exe'
-        if (-not (Test-Path -LiteralPath $nodeExecutable -PathType Leaf)) {
-            $nodeExecutable = (Get-Command node.exe -CommandType Application -TotalCount 1 -ErrorAction Stop).Source
-        }
-        if (-not (Test-Path -LiteralPath $nodeExecutable -PathType Leaf)) { return }
-        $running = Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object {
-            $_.CommandLine -and $_.CommandLine -like '*injector.mjs*' -and
-            $_.CommandLine -like '*--watch*' -and $_.CommandLine -like "*$browserId*"
-        } | Select-Object -First 1
-        if ($running) { return }
-        $log = Join-Path $productRoot ('work\panel-watcher-' + $port + '.log')
-        $arguments = @($injector, '--watch', '--port', "$port", '--browser-id', $browserId,
-            '--theme-dir', $paths.Active, '--pause-file', $paths.PauseFile)
-        $line = ConvertTo-DreamSkinArgumentLine -Arguments $arguments
-        Start-Process -FilePath $nodeExecutable -ArgumentList $line -WindowStyle Hidden -PassThru `
-            -RedirectStandardOutput $log -RedirectStandardError ($log + '.err') | Out-Null
-        Start-Sleep -Milliseconds 1800
-    }
-
-    function Sync-DreamSkinLiveState {
-        # Parallel desktops only write their own work\parallel-desktops\<mode>\launch.json,
-        # so state.json keeps pointing at whichever window the installer opened. A stale
-        # identity makes Ensure-DreamSkinWatcher spawn a watcher that can never connect,
-        # and it can no longer bring back a watcher that died. Re-point the state at the
-        # window that is genuinely serving CDP right now.
-        param([Parameter(Mandatory = $true)][string]$StatePath)
-        $live = $null
-        foreach ($candidate in @(9337, 9338)) {
-            try {
-                $version = Invoke-RestMethod -Uri ("http://127.0.0.1:$candidate/json/version") -TimeoutSec 2 -ErrorAction Stop
-            } catch { continue }
-            $debug = $version.PSObject.Properties["webSocketDebuggerUrl"]
-            if (-not $debug) { continue }
-            $idMatch = [regex]::Match([string]$debug.Value, '([0-9a-fA-F-]{36})')
-            if (-not $idMatch.Success) { continue }
-            $live = [pscustomobject]@{ Port = $candidate; BrowserId = $idMatch.Groups[1].Value }
-            break
-        }
-        if ($null -eq $live) { return }
-        $state = $null
-        try { $state = Get-Content -LiteralPath $StatePath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { return }
-        if ($null -eq $state) { return }
-        $currentPort = 0
-        if ($state.PSObject.Properties["port"]) { [void][int]::TryParse("$($state.port)", [ref]$currentPort) }
-        $currentBrowserId = if ($state.PSObject.Properties["browserId"]) { "$($state.browserId)" } else { '' }
-        if ($currentPort -eq $live.Port -and $currentBrowserId -ceq $live.BrowserId) { return }
-        $watcher = Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue | Where-Object {
-            $_.CommandLine -and $_.CommandLine -like '*injector.mjs*' -and $_.CommandLine -like "*$($live.BrowserId)*"
-        } | Select-Object -First 1
-        $state.port = $live.Port
-        $state.browserId = $live.BrowserId
-        $state.injectorPid = if ($watcher) { [int]$watcher.ProcessId } else { 0 }
-        try {
-            $json = $state | ConvertTo-Json -Depth 8
-            [IO.File]::WriteAllText($StatePath, $json, $utf8)
-        } catch { }
+    function Get-PanelNativeSession {
+        . (Join-Path $sourceRoot 'local-install\NativeCodexSession.ps1')
+        $session = Get-NativeCodexSession
+        if (-not $session) { throw '未连接到原生 Codex。请打开 Codex 并等待后台监视就绪。' }
+        return $session
     }
 
     function Show-DreamSkinLiveWindow {
-        # A skin change lands in the renderer but a minimized window shows nothing, so
-        # the whole action looks like a no-op. Restore only a minimized window: a
-        # visible one keeps the foreground, or dragging the slider would yank the panel
-        # out of front on every tick.
-        $statePath = Join-Path $stateRoot 'state.json'
-        if (-not (Test-Path -LiteralPath $statePath -PathType Leaf)) { return }
-        $port = 0
-        try {
-            $state = Get-Content -LiteralPath $statePath -Raw -Encoding UTF8 | ConvertFrom-Json
-            if ($state.PSObject.Properties["port"]) { [void][int]::TryParse("$($state.port)", [ref]$port) }
-        } catch { return }
-        if ($port -le 0) { return }
-        $listener = $null
-        try { $listener = Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction Stop | Select-Object -First 1 } catch { return }
-        if (-not $listener) { return }
-        $owner = Get-Process -Id ([int]$listener.OwningProcess) -ErrorAction SilentlyContinue
+        param([Parameter(Mandatory = $true)]$Session)
+        $owner = Get-Process -Id $Session.OwnerPid -ErrorAction SilentlyContinue
         if (-not $owner) { return }
         $handle = $owner.MainWindowHandle
         if ([IntPtr]::Zero -eq $handle) { return }
@@ -173,16 +116,24 @@ try {
     switch ($Action) {
         'Apply' {
             if (-not $ThemeDirectory) { throw 'A theme directory is required.' }
-            Ensure-DreamSkinWatcher
-            # The saved theme becomes the active theme. Both desktops watch the
-            # same active directory, so the change reaches them live. A paused
-            # skin would swallow the change, so applying always shows it.
-            Use-DreamSkinSavedTheme -ThemeDirectory $ThemeDirectory -StateRoot $stateRoot
-            Set-DreamSkinPaused -Paused $false -StateRoot $stateRoot
-            $active = Read-DreamSkinTheme -ThemeDirectory (Join-Path $stateRoot 'active-theme')
+            $session = Get-PanelNativeSession
+            Show-DreamSkinLiveWindow -Session $session
+            $selected = Use-DreamSkinSavedTheme -ThemeDirectory $ThemeDirectory -StateRoot $stateRoot
+            $null = Set-DreamSkinPaused -Paused $false -StateRoot $stateRoot
+            $node = Get-DreamSkinNodeRuntime
+            $verify = Invoke-DreamSkinNative -FilePath $node.Path -ArgumentList @(
+                (Join-Path $engineScripts 'injector.mjs'), '--verify', '--port', "$($session.Port)",
+                '--browser-id', $session.BrowserId, '--theme-dir', $paths.Active, '--timeout-ms', '12000'
+            ) -DiscardStderr
+            $confirmed = $false
+            if ($verify.ExitCode -eq 0) {
+                $report = ($verify.Output -join "`n") | ConvertFrom-Json
+                $confirmed = @($report.targets | Where-Object { $_.result.pass -and $_.result.themeId -ceq $selected.Theme.id }).Count -gt 0
+            }
+            if (-not $confirmed) { throw '已更新活动主题，原生 Codex 尚未通过显示验证。请打开窗口后重试。' }
             $result.ok = $true
-            $result.message = '已应用并继续显示，OpenAI 与 Magpie 两端同步切换。'
-            $result.details = [ordered]@{ id = $active.Theme.id; name = $active.Theme.name }
+            $result.message = '原生 Codex 窗口已验证新主题。'
+            $result.details = [ordered]@{ id = $selected.Theme.id; name = $selected.Theme.name; port = $session.Port }
         }
         'Import' {
             if (-not $ArchivePath) { throw 'A ZIP path is required.' }
@@ -197,13 +148,13 @@ try {
             if (-not (Test-Path -LiteralPath $ImagePath -PathType Leaf)) { throw 'The image file was not found.' }
             Set-DreamSkinActiveThemeImage -ImagePath $ImagePath -StateRoot $stateRoot
             $result.ok = $true
-            $result.message = '壁纸已更新，两端同步生效。'
+            $result.message = '已更新活动主题壁纸。'
         }
         'Community' {
             if (-not $Version) { throw '请填写社区主题版本号或详情页地址。' }
             # The one-click baseline verifies a skinned window, so the watcher
             # has to exist before the engine reaches its verification step.
-            Ensure-DreamSkinWatcher
+            $session = Get-PanelNativeSession
             # Accept a bare ver_ id or a dreamskin.cc detail link.
             $candidate = $Version.Trim()
             if ($candidate -match '/themes/(ver_[a-z0-9]{8,64})') { $candidate = $Matches[1] }
@@ -211,10 +162,6 @@ try {
             $uri = 'dreamskin://apply?version=' + $candidate
             $communityScript = Join-Path $engineScripts 'apply-community-theme.ps1'
             if (-not (Test-Path -LiteralPath $communityScript -PathType Leaf)) { throw 'The community apply script is missing.' }
-            # The engine script itself points state.json at a live window for the
-            # duration of the apply and restores it afterwards. Writing a parallel
-            # desktop's port there permanently makes the engine's own start script
-            # reuse that port and put its cdp-profile window on it.
             # NonInteractive keeps the confirmation dialog out of this request while
             # still running the engine's download, hash, import and rollback path.
             # Native stderr must not terminate the action: with ErrorActionPreference
@@ -224,7 +171,7 @@ try {
             $ErrorActionPreference = 'Continue'
             try {
                 $raw = & powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File $communityScript `
-                    -Uri $uri -NonInteractive -Json 2>&1
+                    -Uri $uri -NativeBrowserId $session.BrowserId -NativePort $session.Port -NonInteractive -Json 2>&1
             } finally {
                 $ErrorActionPreference = $previousPreference
             }
@@ -258,13 +205,13 @@ try {
             }
         }
         'Pause' {
-            Ensure-DreamSkinWatcher
+            $session = Get-PanelNativeSession
             Set-DreamSkinPaused -Paused $true -StateRoot $stateRoot
             $result.ok = $true
-            $result.message = '已暂停皮肤显示，两端同时暂停。'
+            $result.message = '已暂停皮肤显示。'
         }
         'Resume' {
-            Ensure-DreamSkinWatcher
+            $session = Get-PanelNativeSession
             Set-DreamSkinPaused -Paused $false -StateRoot $stateRoot
             $result.ok = $true
             $result.message = '已恢复皮肤显示。'
@@ -274,8 +221,8 @@ try {
                 throw 'A valid theme id is required.'
             }
             if ($Value -lt 0 -or $Value -gt 100) { throw 'Transparency must be between 0 and 100.' }
-            Ensure-DreamSkinWatcher
-            Show-DreamSkinLiveWindow
+            $session = Get-PanelNativeSession
+            Show-DreamSkinLiveWindow -Session $session
             $directory = Join-Path $paths.Saved $ThemeId
             if (-not (Test-Path -LiteralPath $directory -PathType Container)) {
                 throw 'The theme was not found in the saved library.'
@@ -300,7 +247,7 @@ try {
             [IO.File]::WriteAllText($temporary, $json, $utf8)
             Move-Item -LiteralPath $temporary -Destination $preferencesPath -Force
             $result.ok = $true
-            $result.message = "透明度已设为 $Value%，约一秒内两端刷新。"
+            $result.message = "透明度已设为 $Value%，后台监视器将刷新窗口。"
             $result.details = [ordered]@{ themeId = $ThemeId; transparency = [int]$Value }
         }
         'Delete' {
@@ -360,26 +307,11 @@ try {
             }
         }
         'Autostart' {
-            $startupShortcut = Join-Path ([Environment]::GetFolderPath('Startup')) 'Codex Dream Skin.lnk'
             $enabled = $Enabled -eq 'true'
-            if (-not $enabled) {
-                Remove-Item -LiteralPath $startupShortcut -Force -ErrorAction SilentlyContinue
-                $result.ok = $true
-                $result.message = '已关闭登录时启动。'
-            } else {
-                $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-                $trayScript = Join-Path $engineScripts 'tray-dream-skin.ps1'
-                if (-not (Test-Path -LiteralPath $trayScript -PathType Leaf)) { throw 'The tray script is missing.' }
-                $shell = New-Object -ComObject WScript.Shell
-                $shortcut = $shell.CreateShortcut($startupShortcut)
-                $shortcut.TargetPath = $powershell
-                $shortcut.Arguments = "-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File `"$trayScript`""
-                $shortcut.WorkingDirectory = $stateRoot
-                $shortcut.Description = 'Start Codex Dream Skin in the notification area'
-                $shortcut.Save()
-                $result.ok = $true
-                $result.message = '已开启登录时启动。'
-            }
+            $mode = if ($enabled) { 'Enable' } else { 'Disable' }
+            & (Join-Path $sourceRoot 'local-install\Set-NativeWatcherAutostart.ps1') -Mode $mode | Out-Null
+            $result.ok = $true
+            $result.message = if ($enabled) { '已开启登录时后台监视。' } else { '已关闭登录时后台监视。' }
             $result.details = [ordered]@{ enabled = $enabled }
         }
         'Language' {

@@ -67,6 +67,9 @@ namespace CodexDreamSkin
         [DllImport("user32.dll")]
         private static extern bool AttachThreadInput(uint attach, uint attachTo, bool attachState);
 
+        [DllImport("kernel32.dll")]
+        private static extern uint GetCurrentThreadId();
+
         private delegate bool EnumWindow(IntPtr window, IntPtr state);
 
         [DllImport("user32.dll")]
@@ -77,6 +80,43 @@ namespace CodexDreamSkin
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern int GetWindowText(IntPtr window, StringBuilder text, int capacity);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsWindow(IntPtr window);
+
+        public static bool Exists(IntPtr window) { return IsWindow(window); }
+
+        // The native Codex window title changes with the open project, so the class
+        // plus a non-empty title is the stable identity. DevTools shares the class
+        // and must never become the tray target.
+        public static IntPtr FindCodexWindow(int processId)
+        {
+            var fallback = IntPtr.Zero;
+            var match = IntPtr.Zero;
+            EnumWindows(delegate(IntPtr candidate, IntPtr state)
+            {
+                uint owner;
+                GetWindowThreadProcessId(candidate, out owner);
+                if (owner != processId) return true;
+                var name = new StringBuilder(80);
+                GetClassName(candidate, name, name.Capacity);
+                if (name.ToString() != "Chrome_WidgetWin_1") return true;
+                var title = new StringBuilder(256);
+                GetWindowText(candidate, title, title.Capacity);
+                var text = title.ToString();
+                if (text.Length == 0) return true;
+                if (text.IndexOf("DevTools", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                if (fallback == IntPtr.Zero) fallback = candidate;
+                if (text.IndexOf("Codex", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    text.IndexOf("ChatGPT", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    match = candidate;
+                    return false;
+                }
+                return true;
+            }, IntPtr.Zero);
+            return match != IntPtr.Zero ? match : fallback;
+        }
 
         public static IntPtr FindWindow(int processId)
         {
@@ -175,8 +215,9 @@ namespace CodexDreamSkin
 
         private static readonly Guid NativeCodexTrayId = new Guid("e5768d8b-6936-4f45-b1ad-4c5fb414cb35");
 
-        public static void RemoveNativeTrayIcon(int processId)
+        public static bool RemoveNativeTrayIcon(int processId)
         {
+            var removed = false;
             EnumWindows(delegate(IntPtr candidate, IntPtr state)
             {
                 uint owner;
@@ -193,24 +234,32 @@ namespace CodexDreamSkin
                     Flags = 0x20, // NIF_GUID
                     Guid = NativeCodexTrayId
                 };
-                Shell_NotifyIcon(2, ref data); // NIM_DELETE
+                if (Shell_NotifyIcon(2, ref data)) removed = true; // NIM_DELETE
                 return false;
             }, IntPtr.Zero);
+            return removed;
         }
 
         public static void Focus(IntPtr window)
         {
             if (IsIconic(window)) ShowWindowAsync(window, 9);
             else ShowWindowAsync(window, 5);
-            // A hidden Electron window belongs to another thread. Attach to the
-            // foreground thread so the restore is allowed to take focus.
+            // A hidden Electron window belongs to another thread. SetForegroundWindow
+            // is only allowed for the current foreground queue, so attach this thread
+            // to the foreground thread as well as to the window's own thread.
             uint owner;
-            uint foreground = GetWindowThreadProcessId(GetForegroundWindow(), out owner);
-            uint target = GetWindowThreadProcessId(window, out owner);
-            bool attached = false;
-            if (foreground != 0 && foreground != target)
+            uint foregroundThread = GetWindowThreadProcessId(GetForegroundWindow(), out owner);
+            uint targetThread = GetWindowThreadProcessId(window, out owner);
+            uint currentThread = GetCurrentThreadId();
+            bool attachedForeground = false;
+            bool attachedTarget = false;
+            if (foregroundThread != 0 && foregroundThread != currentThread)
             {
-                attached = AttachThreadInput(foreground, target, true);
+                attachedForeground = AttachThreadInput(currentThread, foregroundThread, true);
+            }
+            if (targetThread != 0 && targetThread != currentThread && targetThread != foregroundThread)
+            {
+                attachedTarget = AttachThreadInput(currentThread, targetThread, true);
             }
             try
             {
@@ -220,8 +269,21 @@ namespace CodexDreamSkin
             }
             finally
             {
-                if (attached) AttachThreadInput(foreground, target, false);
+                if (attachedTarget) AttachThreadInput(currentThread, targetThread, false);
+                if (attachedForeground) AttachThreadInput(currentThread, foregroundThread, false);
             }
+        }
+
+        public static void Hide(IntPtr window)
+        {
+            // SW_HIDE removes a minimized window from the taskbar; the tray icon
+            // becomes the only entry point until Focus restores it.
+            if (window != IntPtr.Zero) ShowWindowAsync(window, 0);
+        }
+
+        public static void Show(IntPtr window)
+        {
+            if (window != IntPtr.Zero) ShowWindowAsync(window, 5);
         }
 
         public static bool IsIconicState(IntPtr window) { return IsIconic(window); }

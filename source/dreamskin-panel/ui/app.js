@@ -66,7 +66,7 @@ function renderDesktops(status) {
       if (!window.confirm('关闭' + desktop.label + '？窗口关掉后后台进程也会一起结束。')) return
       perform('close', { port: desktop.port }, close)
     })
-    row.append(close)
+    if (desktop.mode === 'Magpie') row.append(close)
     host.append(row)
     if (desktop.lastError) {
       const error = element('div', 'row')
@@ -121,9 +121,9 @@ function renderPending(status) {
   const host = document.getElementById('pending')
   const caps = status.capabilities || {}
   const rows = []
-  rows.push(caps.transparency ? '透明度按主题保存，拖动滑块后约一秒两端刷新。' : '透明度未接入。')
+  rows.push(caps.transparency ? '透明度按主题保存，拖动滑块后后台监视器会刷新窗口。' : '透明度未接入。')
   rows.push(caps.deleteTheme ? '删除主题只清理主题库目录，正在使用的主题不能删。' : '删除未接入。')
-  rows.push('应用会让两端同时切换；如果皮肤处于暂停状态，应用会自动恢复显示。')
+  rows.push('应用后会验证原生 Codex 的显示效果，并恢复皮肤显示。')
   rows.push(status.autostart ? '登录时启动已开启。' : '登录时启动未开启。')
   host.textContent = rows.join(' ')
 }

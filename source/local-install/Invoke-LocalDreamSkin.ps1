@@ -18,6 +18,10 @@ if ($Action -eq 'Community' -and $Uri -cnotmatch '\Adreamskin://apply/?\?version
 if ($Action -ne 'Community' -and $PSBoundParameters.ContainsKey('Uri')) {
     throw 'A community URI is accepted only for the Community action.'
 }
+if ($Action -eq 'Tray') {
+    & (Join-Path $PSScriptRoot 'Set-NativeWatcherAutostart.ps1') -Mode Start -Plan:$Plan
+    return
+}
 $sourceRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'DesktopPaths.ps1')
 $productRoot = Get-DesktopProductRoot
@@ -30,7 +34,6 @@ $scripts = if ($Action -in @('Prepare','Install')) { Join-Path $sourceRoot 'wind
 $entry = switch ($Action) {
     'Prepare' { 'install-dream-skin.ps1' }
     'Install' { 'install-dream-skin.ps1' }
-    'Tray' { 'tray-dream-skin.ps1' }
     'Start' { 'start-dream-skin.ps1' }
     'Verify' { 'verify-dream-skin.ps1' }
     'Restore' { 'restore-dream-skin.ps1' }
@@ -43,7 +46,6 @@ if ($Action -notin @('Status','Community')) { $commandArguments += @('-Port',"$P
 switch ($Action) {
     'Prepare' { $commandArguments += @('-PrepareOnly','-NoShortcuts') }
     'Install' { $commandArguments += '-NoShortcuts' }
-    'Tray' { $commandArguments += '-ShowWindow' }
     'Start' { $commandArguments += '-PromptRestart' }
     'Verify' { $commandArguments += @('-ScreenshotPath',(Join-Path $workRoot 'theme-verification.png')) }
     'Restore' { $commandArguments += @('-RestoreBaseTheme','-PromptRestart') }
@@ -53,7 +55,7 @@ $planValue = [ordered]@{
     Action=$Action; WorkingDirectory=$productRoot; StateRoot=$stateRoot
     Executable=$powershell; Arguments=$commandArguments
     TemporaryDirectory=(Join-Path $workRoot 'temp')
-    Note='源码配置版本：仅进程级环境；不修改全局 LOCALAPPDATA。Tray 不自动应用皮肤。Start/Restore 可能由应用向用户询问重启。'
+    Note='源码配置版本：仅进程级环境；不修改全局 LOCALAPPDATA。Start/Restore 可能由应用向用户询问重启。'
 }
 if ($Plan) { $planValue | ConvertTo-Json -Depth 5; return }
 if ($Action -eq 'Status') {
@@ -82,14 +84,13 @@ try {
     $env:PATH = $nodeRoot + ';' + $env:PATH
     Push-Location $productRoot
     try {
-        if ($Action -eq 'Tray') {
-            # Start-Process takes one command line; quote only fixed, locally constructed paths.
-            $line = '-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "' + $scriptPath + '" -Port ' + $Port + ' -ShowWindow'
-            $child = Start-Process -FilePath $powershell -ArgumentList $line -WorkingDirectory $productRoot -WindowStyle Hidden -RedirectStandardOutput (Join-Path $workRoot 'tray.stdout.log') -RedirectStandardError (Join-Path $workRoot 'tray.stderr.log') -PassThru
-            [ordered]@{Action='Tray';Pid=$child.Id;StateRoot=$stateRoot;ThemeApplication='not-requested'} |
-                ConvertTo-Json | Set-Content -LiteralPath (Join-Path $workRoot 'tray-launch.json') -Encoding utf8
-            Write-Output 'Dream Skin 托盘已启动；此操作没有要求应用主题或重启 Codex。'
-        } else {
+        if ($Action -eq 'Community') {
+            . (Join-Path $engine 'scripts\common-windows.ps1')
+            . (Join-Path $PSScriptRoot 'NativeCodexSession.ps1')
+            $native = Get-NativeCodexSession
+            if (-not $native) { throw '未发现可验证的原生 Codex 窗口。' }
+            $commandArguments += @('-NativePort',"$($native.Port)",'-NativeBrowserId',$native.BrowserId)
+        }
             # Explicitly avoid allocating a console, including with Windows Terminal
             # selected as the system's default terminal application.
             $startInfo = New-Object System.Diagnostics.ProcessStartInfo
@@ -122,7 +123,6 @@ try {
             [ordered]@{Action=$Action;ExitCode=$exitStatus;StateRoot=$stateRoot;Time=(Get-Date -Format o)} |
                 ConvertTo-Json | Set-Content -LiteralPath (Join-Path $workRoot 'last-operation.json') -Encoding utf8
             if ($exitStatus -ne 0) { throw "Dream Skin 操作失败：$Action，退出码 $exitStatus。详见产品 work 日志。" }
-        }
     } finally { Pop-Location }
 } finally {
     foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name,$savedEnvironment[$name],'Process') }

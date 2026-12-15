@@ -33,7 +33,11 @@ const server = createServer(async (request, response) => {
         return
       }
       const action = url.pathname.slice('/api/'.length)
-      const payload = await readBody(request)
+      let payload
+      try { payload = await readBody(request) } catch {
+        response.writeHead(400, { 'content-type': 'application/json' }).end('{"ok":false,"message":"Invalid request body."}')
+        return
+      }
       const result = await runAction(action, payload, productRoot)
       response.writeHead(result.ok ? 200 : 400, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
       response.end(JSON.stringify(result))
@@ -54,13 +58,14 @@ const server = createServer(async (request, response) => {
 })
 
 async function readBody(request) {
-  let body = ''
-  request.setEncoding('utf8')
+  const chunks = []
+  let bytes = 0
   for await (const chunk of request) {
-    body += chunk
-    if (body.length > 32768) throw new Error('Request body is too large.')
+    bytes += chunk.length
+    if (bytes > 32768) throw new Error('Request body is too large.')
+    chunks.push(chunk)
   }
-  const data = JSON.parse(body)
+  const data = JSON.parse(Buffer.concat(chunks).toString('utf8'))
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
     throw new Error('Expected a JSON object.')
   }

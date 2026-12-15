@@ -78,7 +78,7 @@ try {
   const data = status.structuredContent
   check('status reports the state root', typeof data.stateRoot === 'string' && data.stateRoot.length > 0)
   check('status reports the theme library', Array.isArray(data.themes))
-  check('status reports both desktops', data.desktops?.length === 2)
+  check('status reports native Codex and Magpie', data.desktops?.map(d => d.mode).join(',') === 'Native,Magpie')
   check('status reports the active theme', data.activeTheme !== undefined)
   check('status marks apply as available', data.capabilities?.applyTheme === true)
   check('status marks transparency as available', data.capabilities?.transparency === true)
