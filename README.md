@@ -29,6 +29,10 @@
 
 ## 网页面板
 
+本机面板窄栏实拍，聊天侧栏与浏览器共用同一套界面。
+
+![Dream Skin 已保存主题与透明度设置](source/dreamskin-panel/panel.jpg)
+
 1. 先按 [Dream Skin Windows 安装说明](https://github.com/Fei-Away/Codex-Dream-Skin/blob/main/docs/install-windows.md)安装兼容的引擎。将 DREAMSKIN_PRODUCT_ROOT 设为你的产品目录。目录下默认用 Data/engine/scripts。已有独立状态目录时，再设 DREAMSKIN_STATE_ROOT。
 2. 安装 Node.js 24。在仓库根目录添加本地插件市场，然后安装换肤面板。
 3. 打开 Codex 聊天右侧标签页，选择 Dream Skin 换肤。
@@ -40,6 +44,16 @@ codex plugin add dreamskin-panel@dreamskin-panel-local
 ~~~
 
 也可以从仓库根目录运行 node ./source/dreamskin-panel/panel-server.mjs，在浏览器打开 [本机面板](http://127.0.0.1:9339/)。关闭终端即可停止面板。进程可用 DREAMSKIN_PANEL_PORT 改用另一个回环端口。
+
+## 自动思考档与致谢
+
+感谢 [miuuyy 的 Astra-Ares](https://github.com/miuuyy/Astra-Ares) 公开自适应推理强度的实验实现。本项目参考了它在任务中调整推理强度的思路，在 Windows 端使用本地规则判档。
+
+| 验证项 | Astra-Ares | 本项目 Windows 独立 OpenAI 启动器 |
+| --- | --- | --- |
+| 同一任务中动态切档 | ✅ 作者文档说明 | ✅ 同一轮实测 low → high → low |
+
+Windows 测试使用两个固定的只读工具，在同一 turnId 下观察到两次配置更新。该结果仅验证切档链路，未测量日常使用的节省比例。原生 Codex 入口默认不启用此功能，换肤面板也不依赖它。
 
 ## 验证
 
