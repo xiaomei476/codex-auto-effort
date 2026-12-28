@@ -42,8 +42,7 @@ foreach ($file in $files) {
     [IO.File]::Copy($artifact, $pending)
     if (Test-Path -LiteralPath $destination -PathType Leaf) {
         $old = Join-Path $run ($file + '.previous')
-        [IO.File]::Copy($destination, $old)
-        [IO.File]::Replace($pending, $destination, $null)
+        [IO.File]::Replace($pending, $destination, $old)
     } else { [IO.File]::Move($pending, $destination) }
     if ((Get-FileHash -LiteralPath $destination).Hash -cne (Get-FileHash -LiteralPath $artifact).Hash) {
         throw "Deployed file failed verification: $file"
